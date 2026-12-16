@@ -3,7 +3,7 @@
 ```
 Module Name:  Unity Exchange Bid Adapter
 Module Type:  Bidder Adapter
-Maintainer:   TODO@unity3d.com
+Maintainer:   tristan.caron@unity3d.com
 ```
 
 # Description

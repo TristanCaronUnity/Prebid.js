@@ -58,11 +58,11 @@ describe('unityexchangeBidAdapter', function () {
       expect(request.data.user.ext.consent).to.equal('CONSENT');
     });
 
-    describe('web signals', function () {
+    describe('header bidding token', function () {
       let sandbox;
 
-      function stubConnection(connection) {
-        Object.defineProperty(window.navigator, 'connection', { value: connection, configurable: true });
+      function stubNavigator(name, value) {
+        Object.defineProperty(window.navigator, name, { value, configurable: true });
       }
 
       beforeEach(function () {
@@ -72,33 +72,65 @@ describe('unityexchangeBidAdapter', function () {
       afterEach(function () {
         sandbox.restore();
         delete window.navigator.connection;
+        delete window.navigator.userAgentData;
       });
 
-      it('sends network and preference signals and the connection type', function () {
-        stubConnection({ type: 'wifi', effectiveType: '4g', downlink: 10, rtt: 50, saveData: false });
+      it('sends device signals in the SDK token shape, web-only ones under web', function () {
+        stubNavigator('connection', { type: 'wifi', effectiveType: '4g', downlink: 10, rtt: 50, saveData: false });
+        stubNavigator('userAgentData', {
+          brands: [{ brand: 'Not_A Brand', version: '8' }, { brand: 'Chromium', version: '120' }, { brand: 'Google Chrome', version: '120' }],
+          platform: 'macOS',
+          mobile: false
+        });
         sandbox.stub(window, 'matchMedia').callsFake((query) => ({
           matches: query === '(prefers-color-scheme: dark)' || query === '(prefers-reduced-motion: reduce)'
         }));
+        const ortb2 = { ...bidderRequest.ortb2, device: { w: 1920, h: 1080, language: 'en' } };
 
-        const device = spec.buildRequests([bid], bidderRequest).data.device;
-        expect(device.connectiontype).to.equal(2);
-        expect(device.ext.web).to.deep.equal({
-          network_downlink: 10,
-          network_effective_type: '4g',
-          network_rtt: 50,
-          network_save_data: false,
-          prefers_color_scheme: 'dark',
-          prefers_reduced_motion: true
+        const data = spec.buildRequests([bid], { ...bidderRequest, ortb2 }).data;
+        const token = data.ext.unity.token;
+        expect(data.device.connectiontype).to.equal(2);
+        expect(token.clientInfo).to.include({ sdkVersion: 1000, sdkVersionName: '1.0.0', platform: 'PLATFORM_WEB', mediationProvider: 'MEDIATION_PROVIDER_CUSTOM', customMediationName: 'prebid' });
+        expect(token.staticDeviceInfo).to.deep.equal({
+          screenWidth: 1920,
+          screenHeight: 1080,
+          web: { browser: 'Google Chrome', browserVersion: '120', userAgentDataPlatform: 'macOS', userAgentDataMobile: false }
+        });
+        expect(token.dynamicDeviceInfo).to.deep.equal({
+          language: 'en',
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          connectionType: 'CONNECTION_TYPE_WIFI',
+          web: {
+            networkDownlink: 10,
+            networkEffectiveType: '4g',
+            networkRtt: 50,
+            networkSaveData: false,
+            prefersColorScheme: 'dark',
+            prefersReducedMotion: true
+          }
         });
       });
 
+      it('sends no connection type when the browser hides the medium', function () {
+        stubNavigator('connection', { effectiveType: '4g' });
+
+        const data = spec.buildRequests([bid], bidderRequest).data;
+        expect(data.device?.connectiontype).to.equal(undefined);
+        expect(data.ext.unity.token.dynamicDeviceInfo.connectionType).to.equal(undefined);
+      });
+
       it('leaves out signals the browser does not expose', function () {
-        stubConnection(undefined);
+        stubNavigator('connection', undefined);
+        stubNavigator('userAgentData', undefined);
         sandbox.stub(window, 'matchMedia').returns({ matches: false });
 
-        const device = spec.buildRequests([bid], bidderRequest).data.device;
-        expect(device?.connectiontype).to.equal(undefined);
-        expect(device?.ext?.web).to.deep.equal({ prefers_reduced_motion: false });
+        const data = spec.buildRequests([bid], bidderRequest).data;
+        expect(data.device?.connectiontype).to.equal(undefined);
+        expect(data.ext.unity.token.staticDeviceInfo).to.deep.equal({ web: {} });
+        expect(data.ext.unity.token.dynamicDeviceInfo).to.deep.equal({
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          web: { prefersReducedMotion: false }
+        });
       });
     });
 
